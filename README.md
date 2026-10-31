@@ -10,7 +10,7 @@ macOS's file-event daemon, `fseventsd`, grew to 24 GB on my MacBook Pro and kept
 - **Compare with Apple's budget.** `launchctl print system/com.apple.fseventsd | grep 'jetsam memory limit (active'` prints a soft limit of 30 MB. Jetsam is the macOS memory-limit enforcer; a soft limit is not enforced by killing the process.
 - **Do not wait for it to heal.** The file-event flood subsided on 29 Sep. The daemon's CPU use went *up* afterwards, to 97–98 % of a core for two days.
 - **Save evidence first.** `sudo ls -laT /System/Volumes/Data/.fseventsd` and `sudo sample $(pgrep -x fseventsd) 5`. A restart erases the event history.
-- **Fix without a reboot.** `sudo kill -TERM $(pgrep -x fseventsd)`. launchd respawns it at once. `launchctl kickstart -k` is refused by SIP (System Integrity Protection, which shields Apple's services even from root).
+- **Fix without a reboot.** `sudo kill -TERM $(pgrep -x fseventsd)`; if it does not die within ten seconds, `sudo kill -9 $(pgrep -x fseventsd)` (another user needed that at 8.9 GB). launchd respawns it at once. `launchctl kickstart -k` is refused by SIP (System Integrity Protection, which shields Apple's services even from root).
 
 ## Quick start
 
@@ -177,5 +177,17 @@ If your Mac runs hot, run the check first. If it says OK, look for the real load
 A note on measurement: on macOS 27, `macmon`'s `cpu_power` reads 0 W, and once in 300 samples it jumped to 3,564 W ([macmon#76](https://github.com/vladkens/macmon/issues/76)). I use only its temperature, system power and fan readings, and report medians for the longer series: the spike also inflates system power, which `macmon` reports as the larger of the SMC reading and the sum of CPU, GPU and ANE power.
 
 ---
+
+## 12. Follow-up, 30–31 Oct: it came back, and what I learned
+
+By my logs the daemon stayed small for 28 days, then went from 15 MB to 3.3 GB in about 30 hours on macOS 27.0.1. Full numbers are in [my comment on claude-code#98769](https://github.com/anthropics/claude-code/issues/98769), which also credits the reports this builds on.
+
+- **Rate does not explain the onset.** The onset hour had 1.24 M log records; earlier hours reached 4.04 M with no growth.
+- **Before some point it drains by itself.** One rise to 146 MB went back to 15 MB with the same pid. A threshold on memory alone would have restarted it for nothing.
+- **Moving temp files to another volume does not help,** not even with `.fseventsd/no_log`, which the daemon honoured. At the same count it grew as much as the Data volume or more: 25 and 27 MB per 50,000 files with `no_log`, 23 and 27 without, against 7 and 28. So it does not look like it is in writing the on-disk log.
+- **Reusing file names helps only partly,** about 30 % in my test.
+- **An unattended restart worked once.** A small root LaunchDaemon checks launchd's pid for the job, tries to save evidence and restarts with TERM, then KILL if needed. First live run: 4,045 MB to about 5 MB in 16 s, on its 4 GB path, which my own test had pushed it to. Installed on 31 Oct, so this shows the mechanism and not the long run.
+
+So far I can slow this down and recover from it without a reboot. I cannot prevent it, and the cause in the daemon stays unproven.
 
 MIT licensed. Measurements from one machine; your numbers will differ.

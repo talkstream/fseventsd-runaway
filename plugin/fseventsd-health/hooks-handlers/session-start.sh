@@ -106,8 +106,8 @@ main() {
   budget_h=$(human_bytes "$budget")
   ratio=$(awk -v m="$mem" -v b="$budget" 'BEGIN { printf "%.0f", m / b }')
 
-  msg="fseventsd ${level}: uses ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}. Fix without reboot: sudo kill -TERM \$(pgrep -x fseventsd) - save evidence first, see https://github.com/talkstream/fseventsd-runaway"
-  ctx="The macOS system daemon fseventsd (file-event service) is using ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}; level ${level}. This slows file watchers and can cause swap and heat. Do not run sudo yourself. Suggest the user run in their own terminal: sudo kill -TERM \$(pgrep -x fseventsd) (launchd restarts the daemon at once; the event history is wiped, so save /System/Volumes/Data/.fseventsd evidence first). Details: https://github.com/talkstream/fseventsd-runaway"
+  msg="fseventsd ${level}: uses ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}. Fix without reboot: sudo kill -TERM \$(pgrep -x fseventsd), then kill -9 if it survives 10 s - save evidence first, see https://github.com/talkstream/fseventsd-runaway"
+  ctx="The macOS system daemon fseventsd (file-event service) is using ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}; level ${level}. This slows file watchers and can cause swap and heat. Do not run sudo yourself. Suggest the user run in their own terminal: sudo kill -TERM \$(pgrep -x fseventsd), then sudo kill -9 if it survives 10 s (launchd restarts the daemon at once; the event history is wiped, so save /System/Volumes/Data/.fseventsd evidence first). Details: https://github.com/talkstream/fseventsd-runaway"
 
   printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$msg" "$ctx"
 }
