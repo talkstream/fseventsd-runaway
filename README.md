@@ -174,7 +174,7 @@ A day after the fix the Mac got hot again, right after a "simple" new task in Cl
 
 If your Mac runs hot, run the check first. If it says OK, look for the real load with `top -o power` instead of restarting the daemon. For agent setups, run heavy local steps (video, transcription, mutation tests, builds) in one queue, not one per agent, and decode video in hardware (`-hwaccel videotoolbox`).
 
-A note on measurement: on macOS 27, `macmon`'s `cpu_power` reads 0 W, and once in 300 samples it jumped to 3,564 W ([macmon#76](https://github.com/vladkens/macmon/issues/76)). I use only its temperature, system power and fan readings, and report medians for the longer series: the spike also inflates system power, which `macmon` reports as the larger of the SMC reading and the sum of CPU, GPU and ANE power.
+A note on measurement: on macOS 27, `macmon` releases before 0.9.0 read `cpu_power` as 0 W, and once in 300 samples it jumped to 3,564 W ([macmon#76](https://github.com/vladkens/macmon/issues/76); 0.9.0, released on 7 Oct, restores power readings on macOS 27, and the issue was closed on 8 Oct). I use only its temperature, system power and fan readings, and report medians for the longer series: the spike also inflates system power, which `macmon` reports as the larger of the SMC reading and the sum of CPU, GPU and ANE power.
 
 ---
 
