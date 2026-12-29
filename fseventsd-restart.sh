@@ -1,6 +1,7 @@
 #!/bin/bash
 # fseventsd-restart.sh - collect evidence, then restart fseventsd without a reboot. Needs sudo.
 # Usage: sudo ./fseventsd-restart.sh [--no-evidence]
+# In a terminal it first lists what to quit and waits for Return; without one it goes straight on.
 # SIGTERM comes first and gets a minute: a clean exit kept the event history in our tests, SIGKILL erases it,
 # and a bloated daemon has needed 15-31 s to exit. Evidence is saved before either signal.
 # `launchctl kickstart` is not used: SIP refuses it for this service.
@@ -127,6 +128,21 @@ collect_evidence() {
   echo "Evidence saved: $dir"
 }
 
+# before_you_go: what the restart disturbs, said while there is still time to quit it.
+# Waits for Return when a person is at the keyboard; Control-C leaves everything as it is.
+before_you_go() {
+  echo "Quit these first and open them again afterwards:"
+  echo "  - Docker Desktop: it can crash."
+  echo "  - Dev servers and test watchers on Node or Bun: they stop noticing edits, without an error."
+  echo "  - Claude Code sessions: they stop noticing changed settings and hooks (claude --resume brings one back)."
+  echo "    If one hangs while closing, go on."
+  if [ -t 0 ]; then
+    while read -r -t 1 _; do :; done   # a Return pressed before the prompt does not count
+    printf 'Press Return to go on, Control-C to stop. '
+    read -r _ || return 1
+  fi
+}
+
 main() {
   local evidence=1 old new
   case "${1:-}" in
@@ -148,6 +164,8 @@ main() {
 
   echo "Before:"
   describe "$old"
+  echo
+  before_you_go || { echo "stopped; nothing was restarted" >&2; exit 1; }
 
   if [ "$evidence" -eq 1 ]; then
     if ! collect_evidence "$old"; then
@@ -175,8 +193,7 @@ main() {
   echo "After:"
   describe "$new"
   echo
-  echo "Now restart open Claude Code sessions (claude --resume): they stop noticing changed settings and hooks."
-  echo "Dev servers on Node or Bun stop noticing edits, without an error: restart them too."
+  echo "Done. Open again what you quit, and restart anything from the list above that was still running."
 }
 
 # Run main unless sourced for testing (selftest sets FSEVENTSD_RESTART_NO_MAIN=1).

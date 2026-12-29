@@ -2,20 +2,29 @@
 
 `fseventsd` is the macOS service that tells apps which files changed. A healthy one uses a few megabytes, sometimes a few tens. If yours holds hundreds of megabytes or many gigabytes and does not come down, often with a CPU core busy, it has most likely stopped freeing memory. Restarting that one service clears it. Restarting the whole Mac clears it too, if you would rather not use Terminal. Your files are not touched either way.
 
-**The fix.** Open Terminal (Applications, Utilities), paste one line at a time and press Return. This one shows the memory of `fseventsd` in its last line, under MEM, and changes nothing:
+**The fix.** Open Terminal (Applications, Utilities).
+
+**1. Check.** Paste this line and press Return. It shows the memory of `fseventsd` in its last line, under MEM, and changes nothing:
 
 ```sh
 top -l 1 -pid "$(pgrep -x fseventsd)" -stats pid,mem
 ```
 
-This one restarts it; macOS starts a new one by itself. If Docker Desktop is running, quit it first ([why](#what-stops-working-after-fseventsd-is-restarted)). Terminal asks for your Mac password and shows nothing while you type:
+**2. Quit what the restart would disturb.** You can open it all again once the restart has worked. [Details](#what-stops-working-after-fseventsd-is-restarted).
+
+- Docker Desktop: it can crash.
+- Dev servers and test watchers on Node or Bun: they stop noticing edits, without an error.
+- Claude Code sessions: they stop noticing changed settings and hooks. `claude --resume` brings a session back. If one [hangs while closing](https://github.com/anthropics/claude-code/issues/121083), go on to step 3.
+
+Finder and git reconnected by themselves in my tests.
+
+**3. Restart `fseventsd`.** macOS starts a new one by itself. Terminal asks for your Mac password and shows nothing while you type:
 
 ```sh
 sudo kill -TERM "$(pgrep -x fseventsd)"
 ```
 
-- **Check that it worked:** Terminal prints nothing when it goes well. Run the first line again: MEM is a few megabytes now. A bloated `fseventsd` can take half a minute to exit. Only if nothing has changed after a minute, use `sudo kill -9 "$(pgrep -x fseventsd)"`. That one erases the on-disk history of file events, which macOS uses to find changes faster; your documents and photos are not in it.
-- **Then restart what watches files.** Claude Code sessions that were open stop noticing changed settings and hooks, and dev servers on Node or Bun stop noticing edits, all without an error. Finder and git reconnected by themselves in my tests.
+- **Check that it worked:** Terminal prints nothing when it goes well. Run the line from step 1 again. A bloated `fseventsd` can take half a minute to exit; once MEM is a few megabytes, open everything again. Only if nothing has changed after a minute, force it. That erases the on-disk history of file events (macOS uses it to find changes faster; your documents and photos are not in it): `sudo kill -9 "$(pgrep -x fseventsd)"`.
 - **Why it happens:** a bug in macOS, in effect a memory leak, not in your apps. `fseventsd` keeps recent file events in a table and removes old ones in cleanup passes. After 8,388,607 passes the cleanup stops. Once the table is at its largest size, old events are never removed, and memory and CPU use climb until `fseventsd` is restarted. Builds, tests and coding agents only make it happen sooner. [Evidence](docs/cause.md).
 - **It can come back** after days or weeks. Apple has not fixed it as of macOS 27.3.1 (checked on 28 December 2026). Posts on Apple's developer forum report the same code in 15.7.9 and 26.7.1. To restart `fseventsd` before the cleanup stops, see [Prevent it](#prevent-it).
 
@@ -24,8 +33,8 @@ sudo kill -TERM "$(pgrep -x fseventsd)"
 | What `fseventsd` shows | What it means |
 |---|---|
 | up to 200 MB | Fine. A rise to a hundred or so can drain by itself, and Apple's soft limit of 30 MB changes nothing. |
-| 200 MB to 1 GB | Look again in an hour. If it stays or grows, restart it. |
-| more than 1 GB | The runaway. Restart it. |
+| 200 MB to 1 GB | Look again in an hour. If it stays or grows, [restart it](#how-to-restart-fseventsd). |
+| more than 1 GB | The runaway. [Restart it](#how-to-restart-fseventsd). |
 | busy CPU, normal memory | Probably something else: a program writing files in a loop. Find that program first. |
 
 Read MEM in `top`, or Memory in Activity Monitor (View, All Processes). `ps` understates it, because it leaves out compressed memory.
@@ -39,11 +48,12 @@ bash fseventsd-check.sh
 
 ## How to restart fseventsd
 
-This line is enough: `sudo kill -TERM "$(pgrep -x fseventsd)"`. [`fseventsd-restart.sh`](fseventsd-restart.sh) does the same with more care:
+First quit Docker Desktop, dev servers, test watchers and Claude Code sessions ([why](#what-stops-working-after-fseventsd-is-restarted)). Then this line is enough: `sudo kill -TERM "$(pgrep -x fseventsd)"`. [`fseventsd-restart.sh`](fseventsd-restart.sh) does the same with more care:
 
-1. It saves a report (memory, a list of the event history, a sample) in a new `fseventsd-evidence-…` folder in your home folder. Nothing leaves your Mac. If it cannot save the list, it restarts nothing and says so; `--no-evidence` skips the report.
-2. It sends SIGTERM and waits up to a minute.
-3. Only if the old process is still there does it use SIGKILL (`kill -9`), which erases the event history.
+1. It lists what to quit and waits until you press Return.
+2. It saves a report (memory, a list of the event history, a sample) in a new `fseventsd-evidence-…` folder in your home folder. Nothing leaves your Mac. If it cannot save the list, it restarts nothing and says so; `--no-evidence` skips the report.
+3. It sends SIGTERM and waits up to a minute.
+4. Only if the old process is still there does it use SIGKILL (`kill -9`), which erases the event history.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/talkstream/fseventsd-runaway/main/fseventsd-restart.sh
@@ -56,8 +66,8 @@ sudo bash fseventsd-restart.sh
 
 | Program | After the restart | What to do | Source |
 |---|---|---|---|
-| Claude Code sessions already open | do not notice changed settings and hooks | quit and run `claude --resume` | my tests in a VM, headless, 10 of 10 (2.1.358) |
-| Node and Bun `fs.watch`: dev servers, test watchers | silent, no error | restart them; opening any new watch in the same program also revives the old ones | my tests in a VM, 8 of 8 |
+| Claude Code sessions already open | do not notice changed settings and hooks | quit before the restart, `claude --resume` after it. If it is too late for that, do both now | my tests in a VM, headless, 10 of 10 (2.1.358) |
+| Node and Bun `fs.watch`: dev servers, test watchers | silent, no error | stop them before the restart and start them again after it. If it is too late for that, restart them now; opening any new watch in the same program also revives the old ones | my tests in a VM, 8 of 8 |
 | Docker Desktop | crashed within minutes | quit it before the restart and open it afterwards. If it has already crashed, choose Quit: the other button, "Reset to factory defaults", deletes your containers, images and volumes | [one user](https://github.com/docker/desktop-feedback/issues/938), 3 times out of 3 |
 | Finder, git with `fsmonitor`, `fswatch` | reconnected by themselves | nothing | my tests |
 
@@ -83,9 +93,8 @@ Only Apple can fix the bug. You can get ahead of it by restarting `fseventsd` be
 top -l 1 -pid "$(pgrep -x fseventsd)" -stats pid,csw,mem
 ```
 
-- **Plan a restart at about 80 million,** with `sudo kill -TERM "$(pgrep -x fseventsd)"`. My three runaways came at roughly 120 to 164 million, reconstructed from logs. That is one Mac, so it is a rule of thumb. A higher number does not mean `fseventsd` is broken; memory shows that. `fseventsd-check.sh` prints both.
+- **Plan a restart at about 80 million,** in a quiet minute and not during a Time Machine backup. First quit Docker Desktop, dev servers, test watchers and Claude Code sessions ([why](#what-stops-working-after-fseventsd-is-restarted)), then run `sudo kill -TERM "$(pgrep -x fseventsd)"`. My three runaways came at roughly 120 to 164 million, reconstructed from logs. That is one Mac, so it is a rule of thumb. A higher number does not mean `fseventsd` is broken; memory shows that. `fseventsd-check.sh` prints both.
 - **Simpler: restart the Mac once a week.** Here an ordinary week adds 36 million and the heaviest about 100 million. Once a week is not enough for everyone: in [claude-code#98769](https://github.com/anthropics/claude-code/issues/98769) people who run many agents and test suites had a runaway within 3 to 5 days of a start. Then go by the number, not by the calendar. For light use I have no data.
-- **Pick a quiet minute, and not during a Time Machine backup.**
 - **Fewer small file events postpone it:** fewer throwaway copies of whole projects in tests. Closing programs that watch files hardly helps ([measured](docs/cause.md#how-wear-shows-from-outside)).
 - **What does not help:** a separate volume, a RAM disk, or `.fseventsd/no_log`. One `fseventsd` serves every volume.
 
@@ -109,7 +118,7 @@ Reported to Apple as FB25046068; [others reported it too](docs/cause.md#reported
 No, `fseventsd` is a part of macOS. It records which files changed, so that Finder, Spotlight, Time Machine and developer tools do not have to search the whole disk.
 
 ### Can I kill fseventsd? Is it safe?
-Yes, with `sudo kill -TERM`. macOS starts a new `fseventsd` at once. In my tests SIGTERM kept the event history on disk and SIGKILL (`kill -9`) erased it. Some programs stop noticing file changes until you restart them: [which ones](#what-stops-working-after-fseventsd-is-restarted).
+Yes. First quit Docker Desktop, dev servers, test watchers and Claude Code sessions, because they can crash or stop noticing file changes ([details](#what-stops-working-after-fseventsd-is-restarted)). Then use `sudo kill -TERM`; macOS starts a new `fseventsd` at once. In my tests SIGTERM kept the event history on disk and SIGKILL (`kill -9`) erased it.
 
 ### Can I disable fseventsd or delete the .fseventsd folder?
 Do not. Without `fseventsd` apps miss file changes, and deleting `.fseventsd` does not free the memory, because the running process holds it. A `.fseventsd` folder on a USB stick is the same kind of history and does no harm.
@@ -118,12 +127,12 @@ Do not. Without `fseventsd` apps miss file changes, and deleting `.fseventsd` do
 No, the bug is in `fseventsd`. Coding agents, containers, builds and tests make many file events and bring it on sooner. Removing one of them does not cure it.
 
 ### Why does fseventsd use a lot of CPU when its memory is normal?
-Usually because a program is writing files in a loop. `sudo fs_usage -w -f filesys` shows which one; press Control-C to stop it. Restarting `fseventsd` does not stop that program. If no program stands out, restart `fseventsd` anyway: in one reported case the CPU was high with the cleanup stopped and the table not yet at its largest size, and a restart cleared it.
+Usually because a program is writing files in a loop. `sudo fs_usage -w -f filesys` shows which one; press Control-C to stop it. Restarting `fseventsd` does not stop that program. If no program stands out, [restart `fseventsd`](#how-to-restart-fseventsd) anyway: in one reported case the CPU was high with the cleanup stopped and the table not yet at its largest size, and a restart cleared it.
 
 ## What is here
 
 - [`fseventsd-check.sh`](fseventsd-check.sh): the check, no sudo. `--json` for scripts, `--fast` skips the CPU sample.
-- [`fseventsd-restart.sh`](fseventsd-restart.sh): a report, then a careful restart. Needs sudo.
+- [`fseventsd-restart.sh`](fseventsd-restart.sh): what to quit, a report, then a careful restart. Needs sudo.
 - [Claude Code plugin](plugin/fseventsd-health/README.md): warns at every session start while `fseventsd` is bloated, and never restarts anything. Claude Code 2.1.352 and later warns about it too, when you run `/doctor`.
 
   ```

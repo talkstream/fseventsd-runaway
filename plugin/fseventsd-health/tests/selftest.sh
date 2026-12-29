@@ -35,6 +35,17 @@ if valid_json "$OUT" && printf '%s' "$OUT" | grep -q 'RUNAWAY' \
   && printf '%s' "$OUT" | grep -q 'sudo kill -TERM'; then
   ok "RUNAWAY gives valid JSON with size, multiple, fix"; else bad "RUNAWAY gives valid JSON with size, multiple, fix"; fi
 
+# 3b. what the restart disturbs comes before the command, in the line for the person and in the text for the model
+late=$(printf '%s' "$OUT" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for name, text in (("message", d["systemMessage"]), ("context", d["hookSpecificOutput"]["additionalContext"])):
+    cmd = text.index("sudo kill -TERM")
+    for word in ("Docker Desktop", "dev servers", "Claude Code sessions"):
+        if not 0 <= text.find(word) < cmd:
+            print(name, "is late with", word)' 2>&1)
+if [ -z "$late" ]; then ok "warnings come before the command"; else bad "warnings come before the command: $late"; fi
+
 # 4. non-Darwin is silent even with a huge value
 run Linux $((24 * GB)) $((30 * MB))
 if [ -z "$OUT" ] && [ "$RC" -eq 0 ]; then ok "non-Darwin stays silent"; else bad "non-Darwin stays silent"; fi

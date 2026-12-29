@@ -122,7 +122,7 @@ Sources:
 
 - [daintree#12455](https://github.com/daintreehq/daintree/issues/12455): 36 GB `fseventsd`, hypothesis "not proven".
 - [colima#1569](https://github.com/abiosoft/colima/issues/1569): `fseventsd` up to 28 GB with the home directory mounted writable.
-- [claude-code#96008](https://github.com/anthropics/claude-code/issues/96008) and [#72394](https://github.com/anthropics/claude-code/issues/72394): `fseventsd` near 100 % CPU, fixed by `sudo killall fseventsd`.
+- [claude-code#96008](https://github.com/anthropics/claude-code/issues/96008) and [#72394](https://github.com/anthropics/claude-code/issues/72394): `fseventsd` near 100 % CPU, fixed by restarting it.
 - [claude-code#19566](https://github.com/anthropics/claude-code/issues/19566): Claude Code registers many FSEvents watchers.
 - [Watchman troubleshooting](https://facebook.github.io/watchman/docs/troubleshooting): "too many event stream clients".
 - Howard Oakley on [swap](https://eclecticlight.co/2022/12/02/tracking-swap-space-is-it-wearing-out-your-ssd/) and [SSD lifetime](https://eclecticlight.co/2026/02/26/how-long-will-my-macs-ssd-last/).

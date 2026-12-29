@@ -106,6 +106,14 @@ count_only() {
   printf '%s\n' "$n"
 }
 
+# quit_first: what a restart disturbs. Printed before any command that restarts the daemon.
+quit_first() {
+  echo "First quit what the restart would disturb, and open it again afterwards:"
+  echo "  - Docker Desktop: it can crash."
+  echo "  - Dev servers and test watchers on Node or Bun: they stop noticing edits, without an error."
+  echo "  - Claude Code sessions: they stop noticing changed settings and hooks."
+}
+
 # wear_text <switches>: the wear line of the report.
 wear_text() {
   [ -n "$1" ] || { echo "not available"; return 0; }
@@ -206,13 +214,12 @@ main() {
     echo "Verdict:            $v"
     if [ "$rc" -eq 2 ]; then
       echo
-      echo "Runaway fseventsd. Suggested next steps:"
-      echo "First quit Docker Desktop if it is running: for one user it crashed after such restarts. Then:"
+      echo "Runaway fseventsd: restart it (this service only, not the Mac)."
+      quit_first
+      echo "Then:"
       echo "  curl -fsSLO https://raw.githubusercontent.com/talkstream/fseventsd-runaway/main/fseventsd-restart.sh"
       echo "  sudo bash fseventsd-restart.sh"
       echo "It saves evidence first. With --no-evidence it only restarts the daemon."
-      echo "Afterwards restart open Claude Code sessions (they stop noticing changed settings and hooks)"
-      echo "and dev servers on Node or Bun (they stop noticing edits)."
     elif [ "$rc" -eq 1 ] && [ "$mem" -le "$WARN_MEM_BYTES" ]; then
       echo
       echo "Busy CPU with normal memory is usually a program writing files in a loop, not the runaway."
@@ -220,7 +227,9 @@ main() {
       echo "  sudo fs_usage -w -f filesys"
     elif [ "$rc" -eq 1 ]; then
       echo
-      echo "Look again in an hour. If it stays or grows, restart it: sudo kill -TERM \"\$(pgrep -x fseventsd)\""
+      echo "Look again in an hour. If it stays or grows, restart it."
+      quit_first
+      echo "Then: sudo kill -TERM \"\$(pgrep -x fseventsd)\""
     fi
   fi
   exit "$rc"

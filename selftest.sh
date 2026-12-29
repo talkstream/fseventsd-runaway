@@ -136,6 +136,76 @@ evidence_ok "$ev_tmp"; expect "evidence_ok: error text only" "1" "$?"
 evidence_ok "$ev_tmp"; expect "evidence_ok: empty file" "1" "$?"
 mv "$ev_tmp" "${TMPDIR:-/tmp}/selftest-trash-$$" 2>/dev/null
 
+# What a restart disturbs is said before the restart, in every place that gives the command.
+# first_line <pattern> <text>: number of the first matching line, 0 if there is none.
+first_line() { printf '%s\n' "$2" | awk -v p="$1" '!n && $0 ~ p { n = NR } END { print n + 0 }'; }
+# said_before <text> <pattern of the command>: "yes" if all three warnings come above it.
+said_before() {
+  local w at cmd
+  cmd=$(first_line "$2" "$1")
+  [ "$cmd" -gt 0 ] || { echo "no command"; return; }
+  for w in 'Docker Desktop' '[Dd]ev servers' 'Claude Code sessions'; do
+    at=$(first_line "$w" "$1")
+    { [ "$at" -gt 0 ] && [ "$at" -lt "$cmd" ]; } || { echo "not before: $w"; return; }
+  done
+  echo yes
+}
+# MOCK-JUSTIFY: the real calls need root and would restart the live fseventsd.
+restart_run=$(
+  id() { echo 0; }
+  get_pid() { echo 4242; }
+  describe() { :; }
+  send_sig() { echo "SENT $1"; }
+  wait_new() { echo 4243; }
+  main --no-evidence </dev/null 2>&1
+)
+expect "fseventsd-restart.sh warns before it acts" "yes" "$(said_before "$restart_run" '^SENT TERM')"
+expect "README warns before the command" "yes" "$(said_before "$(sed -n '1,/^## /p' "$here/README.md")" '^sudo kill')"
+# A reader may come by a link: every section that gives the command says before it what to quit.
+bare=$(cd "$here" && awk 'FNR == 1 || /^##/ { warned = 0 }
+  { c = match($0, /sudo (kill -|killall|bash fseventsd-restart)/); q = index($0, "Docker Desktop")
+    if (c && !warned && (!q || q > c)) print FILENAME ":" FNR
+    if (q) warned = 1 }' README.md docs/*.md repro/README.md plugin/fseventsd-health/README.md)
+expect "every section warns before the command" "" "$bare"
+# on_tty <key>: the same run on a pseudo-terminal; the key is typed at the prompt.
+# MOCK-JUSTIFY: as above.
+on_tty() {
+  FSEVENTSD_RESTART_NO_MAIN=1 python3 - "$here/fseventsd-restart.sh" "$1" <<'EOF'
+import os, pty, select, signal, sys, time
+code = """. "$0"; id() { echo 0; }; get_pid() { echo 4242; }; describe() { :; }
+send_sig() { echo "SENT $1"; }; wait_new() { echo 4243; }; main --no-evidence"""
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("/bin/bash", ["/bin/bash", "-c", code, sys.argv[1]])
+out, typed, end = b"", False, time.time() + 4
+while time.time() < end:
+    if select.select([fd], [], [], 0.1)[0]:
+        try:
+            data = os.read(fd, 4096)
+        except OSError:
+            break
+        if not data:
+            break
+        out += data
+    if not typed and b"to stop. " in out:
+        typed = True
+        os.write(fd, {"Return": b"\r", "Control-C": b"\x03", "Control-D": b"\x04"}.get(sys.argv[2], b""))
+os.kill(pid, signal.SIGKILL)
+os.waitpid(pid, 0)
+print("asked," if typed else "did not ask,", "restarted" if b"SENT TERM" in out else "restarted nothing")
+EOF
+}
+expect "pause: Return goes on" "asked, restarted" "$(on_tty Return)"
+expect "pause: it waits" "asked, restarted nothing" "$(on_tty nothing)"
+expect "pause: Control-C" "asked, restarted nothing" "$(on_tty Control-C)"
+expect "pause: end of input" "asked, restarted nothing" "$(on_tty Control-D)"
+# In the check every branch that prints a restart command calls quit_first above it.
+bare=$(awk '/^ *(el)?if / { warned = 0 } /^ *quit_first$/ { warned = 1 }
+  /echo .*(sudo kill|sudo bash fseventsd-restart)/ && !warned { print NR }' "$here/fseventsd-check.sh")
+expect "fseventsd-check.sh warns before each command" "" "$bare"
+quit_text=$(quit_first; echo COMMAND)
+expect "its warning names all three" "yes" "$(said_before "$quit_text" '^COMMAND')"
+
 if [ "${SELFTEST_BREAK:-0}" = "1" ]; then
   # Deliberately wrong: a runaway must NOT be reported as OK.
   check_verdict "BREAK (intentionally wrong)" $((24 * GB)) 99 OK 0
