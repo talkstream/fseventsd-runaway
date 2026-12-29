@@ -36,14 +36,14 @@ GB=1073741824
 
 check_verdict "healthy"                 $((10 * MB)) 0.5 OK 0
 check_verdict "RUNAWAY by memory (24G)" $((24 * GB)) 1 RUNAWAY 2
-check_verdict "RUNAWAY by cpu"          $((10 * MB)) 99 RUNAWAY 2
+check_verdict "busy CPU, normal memory: WARN only" $((10 * MB)) 99 WARN 1
 check_verdict "WARN by memory"          $((300 * MB)) 1 WARN 1
 check_verdict "WARN by cpu"             $((10 * MB)) 30 WARN 1
 check_verdict "boundary: mem exactly 200MB is OK" $((200 * MB)) 20 OK 0
 check_verdict "boundary: 200MB+1 is WARN" $((200 * MB + 1)) 0 WARN 1
 check_verdict "boundary: mem exactly 1GB is WARN" "$GB" 0 WARN 1
 check_verdict "boundary: cpu 50 is WARN" 0 50 WARN 1
-check_verdict "boundary: cpu 50.1 is RUNAWAY" 0 50.1 RUNAWAY 2
+check_verdict "boundary: cpu 20 is OK" 0 20 OK 0
 
 # Budget parser on a fixture (tab-indented like real launchctl output).
 fixture=$(printf 'foo = bar\n\tjetsam priority = 180\n\tjetsam memory limit (active, soft) = 30 MB\n\tjetsam memory limit (inactive, soft) = 20 MB\n')
@@ -86,6 +86,35 @@ expect "json null ratio, budget 0" "None" "$(printf '%s' "$j_zero" | python3 -c 
 j_none=$(render_json OK 123 01:02:03 "" 1048576 1M 12 "" "total = 1.00M")
 valid_json "$j_none"; expect "json valid, no budget, no cpu" "0" "$?"
 expect "json null cpu" "None" "$(printf '%s' "$j_none" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cpu_pct"])')"
+
+expect "json null switches when unknown" "None" "$(printf '%s' "$j_none" | python3 -c 'import json,sys; print(json.load(sys.stdin)["context_switches"])')"
+j_wear=$(render_json OK 123 01:02:03 0.5 1048576 1M 12 31457280 "total = 1.00M" 41234567)
+expect "json switches" "41234567" "$(printf '%s' "$j_wear" | python3 -c 'import json,sys; print(json.load(sys.stdin)["context_switches"])')"
+
+# Wear: the counter as top prints it, and the hint at the limit.
+expect "count_only plain" "41234567" "$(count_only 41234567)"
+expect "count_only with a sign" "41234567" "$(count_only 41234567+)"
+expect "count_only garbage" "" "$(count_only 12K)"
+expect "wear below the limit" "80.0 M context switches since it started" "$(wear_text 79999999)"
+expect "wear at the limit" "1" "$(wear_text 80000000 | grep -c 'worn, plan a restart')"
+expect "wear unknown" "not available" "$(wear_text '')"
+expect "the real top prints the counter" "1" "$(top -l 1 -pid $$ -stats pid,mem,cmprs,ports,csw | awk -v p=$$ '$1 == p { print $5 }' | grep -Ec '^[0-9]+[+-]?$')"
+
+# SIGTERM gets a minute before SIGKILL: a bloated daemon has needed 15-31 s to exit.
+expect "patience before SIGKILL" "60" "$TERM_WAIT_SECS"
+naps=0
+sleep() { naps=$((naps + 1)); }   # counts the seconds instead of waiting for them
+get_pid() { echo 4242; }
+wait_new 4242 "$TERM_WAIT_SECS" >/dev/null; expect "it waits all of it for a daemon that stays" "1 60" "$? $naps"
+naps=0
+get_pid() { if [ "$naps" -ge 31 ]; then echo 4243; else echo 4242; fi; }
+wait_new 4242 "$TERM_WAIT_SECS" >/dev/null; expect "a daemon that needs 31 s gets them" "0 31" "$? $naps"
+unset -f sleep
+
+# Pasted into Terminal: zsh there takes "# text" after a command as arguments, so no printed command may carry one.
+expect "no comments after printed or documented commands" "" "$(cd "$here" && awk '
+  FNR == 1 { code = 0 } /^ *```/ { code = !code; next } code && / # / { print FILENAME ":" FNR }' README.md docs/cause.md repro/README.md plugin/fseventsd-health/README.md
+  grep -nE 'echo "  [^"]* # ' "$here/fseventsd-check.sh" "$here/fseventsd-restart.sh")"
 
 # is_fseventsd guards the signal: this shell is not fseventsd.
 is_fseventsd "$$"; expect "is_fseventsd rejects other PIDs" "1" "$?"

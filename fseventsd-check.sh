@@ -8,10 +8,10 @@ set -u
 
 # ---- thresholds (edit here) -------------------------------------------------
 RUNAWAY_MEM_BYTES=1073741824   # 1 GB
-RUNAWAY_CPU_PCT=50             # percent of one core, averaged over SAMPLE_SECS
 WARN_MEM_BYTES=209715200       # 200 MB
-WARN_CPU_PCT=20
+WARN_CPU_PCT=20                # percent of one core, averaged over SAMPLE_SECS; CPU alone never means RUNAWAY
 SAMPLE_SECS=5
+WORN_SWITCHES=80000000         # context switches since the daemon started; a hint, not a verdict
 CMD_TIMEOUT=15                 # seconds for every external call
 # -----------------------------------------------------------------------------
 
@@ -38,9 +38,9 @@ run_to() {
 verdict() {
   local mem=$1 cpu=$2 v
   v=$(awk -v m="$mem" -v c="$cpu" \
-    -v limm="$RUNAWAY_MEM_BYTES" -v limc="$RUNAWAY_CPU_PCT" \
+    -v limm="$RUNAWAY_MEM_BYTES" \
     -v wm="$WARN_MEM_BYTES" -v wc="$WARN_CPU_PCT" \
-    'BEGIN { if (m > limm || c > limc) print 2; else if (m > wm || c > wc) print 1; else print 0 }')
+    'BEGIN { if (m > limm) print 2; else if (m > wm || c > wc) print 1; else print 0 }')
   case $v in
     2) echo RUNAWAY ;;
     1) echo WARN ;;
@@ -99,6 +99,23 @@ ratio_of() {
   awk -v m="$1" -v b="$2" 'BEGIN { printf "%.1f", m / b }'
 }
 
+# count_only <"1234567" or "1234567+">: print the digits top gives for a counter; nothing if it is not one.
+count_only() {
+  local n=${1%[+-]}
+  case $n in ''|*[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$n"
+}
+
+# wear_text <switches>: the wear line of the report.
+wear_text() {
+  [ -n "$1" ] || { echo "not available"; return 0; }
+  awk -v n="$1" -v w="$WORN_SWITCHES" 'BEGIN {
+    printf "%.1f M context switches since it started", n / 1000000
+    if (n >= w) printf " - worn, plan a restart (see \"Prevent it\" in the README)"
+    print ""
+  }'
+}
+
 # json_num <value>: print the value if it is a plain number, else null.
 json_num() {
   case ${1:-} in
@@ -107,7 +124,7 @@ json_num() {
   esac
 }
 
-# render_json <verdict> <pid> <uptime> <cpu> <mem> <compressed> <ports> <budget> <swap>
+# render_json <verdict> <pid> <uptime> <cpu> <mem> <compressed> <ports> <budget> <swap> <switches>
 # Print one JSON object. Empty or non-numeric numbers become null.
 render_json() {
   local ratio
@@ -119,11 +136,11 @@ render_json() {
   else
     printf '"budget_bytes":null,"over_budget_x":null,'
   fi
-  printf '"swap":"%s"}\n' "$9"
+  printf '"context_switches":%s,"swap":"%s"}\n' "$(json_num "${10:-}")" "$9"
 }
 
 main() {
-  local json=0 fast=0 pid etime t1 t2 cpu mem mem_h top_line cmprs ports budget
+  local json=0 fast=0 pid etime t1 t2 cpu mem mem_h top_line cmprs ports csw budget
   local budget_txt swap ratio v rc arg
   for arg in "$@"; do
     case $arg in
@@ -151,10 +168,11 @@ main() {
   # Memory: use top's MEM/CMPRS (footprint-like, includes compressed pages).
   # `ps -o rss` only counts resident pages and misses what the VM compressor
   # holds, so a 24 GB daemon can show a tiny RSS. Do not trust rss here.
-  top_line=$(run_to "$CMD_TIMEOUT" top -l 1 -pid "$pid" -stats pid,mem,cmprs,ports 2>/dev/null | awk -v p="$pid" '$1 == p { print; exit }')
+  top_line=$(run_to "$CMD_TIMEOUT" top -l 1 -pid "$pid" -stats pid,mem,cmprs,ports,csw 2>/dev/null | awk -v p="$pid" '$1 == p { print; exit }')
   mem_h=$(echo "$top_line" | awk '{ print $2 }')
   cmprs=$(echo "$top_line" | awk '{ print $3 }')
   ports=$(echo "$top_line" | awk '{ print $4 }')
+  csw=$(count_only "$(echo "$top_line" | awk '{ print $5 }')")
   if [ -z "$mem_h" ]; then
     echo "could not read memory from top" >&2
     exit 3
@@ -172,7 +190,7 @@ main() {
   rc=$?
 
   if [ "$json" -eq 1 ]; then
-    render_json "$v" "$pid" "$etime" "$cpu" "$mem" "$cmprs" "$ports" "$budget" "$swap"
+    render_json "$v" "$pid" "$etime" "$cpu" "$mem" "$cmprs" "$ports" "$budget" "$swap" "$csw"
   else
     echo "fseventsd PID:      $pid (uptime $etime)"
     if [ "$fast" -eq 1 ]; then
@@ -183,14 +201,26 @@ main() {
     echo "Memory footprint:   $(human_bytes "$mem") (compressed: $cmprs, mach ports: $ports)"
     echo "Apple budget:       $budget_txt"
     if [ -n "$ratio" ]; then echo "Over budget:        ${ratio}x"; fi
+    echo "Wear:               $(wear_text "$csw")"
     echo "Swap:               $swap"
     echo "Verdict:            $v"
     if [ "$rc" -eq 2 ]; then
       echo
       echo "Runaway fseventsd. Suggested next steps:"
+      echo "First quit Docker Desktop if it is running: for one user it crashed after such restarts. Then:"
       echo "  curl -fsSLO https://raw.githubusercontent.com/talkstream/fseventsd-runaway/main/fseventsd-restart.sh"
-      echo "  sudo bash fseventsd-restart.sh                 # saves evidence first, then restarts the daemon"
-      echo "  sudo bash fseventsd-restart.sh --no-evidence   # restart only"
+      echo "  sudo bash fseventsd-restart.sh"
+      echo "It saves evidence first. With --no-evidence it only restarts the daemon."
+      echo "Afterwards restart open Claude Code sessions (they stop noticing changed settings and hooks)"
+      echo "and dev servers on Node or Bun (they stop noticing edits)."
+    elif [ "$rc" -eq 1 ] && [ "$mem" -le "$WARN_MEM_BYTES" ]; then
+      echo
+      echo "Busy CPU with normal memory is usually a program writing files in a loop, not the runaway."
+      echo "This shows which one; press Control-C to stop it:"
+      echo "  sudo fs_usage -w -f filesys"
+    elif [ "$rc" -eq 1 ]; then
+      echo
+      echo "Look again in an hour. If it stays or grows, restart it: sudo kill -TERM \"\$(pgrep -x fseventsd)\""
     fi
   fi
   exit "$rc"

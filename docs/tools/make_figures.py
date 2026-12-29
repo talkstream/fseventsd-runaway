@@ -118,33 +118,3 @@ def fig3():
     b+=T(40,620,"Temperature and power: 10 one-second macmon samples each. Memory: footprint, then RSS. Load not controlled.",22,INK2)
     return b
 save("fig3-before-after",wrap("Before and after restarting fseventsd: memory 24 GB to 7.4 MB, swap 13.2 to 1.5 GB, CPU temperature 70.3 to 57.6 C, power 21.2 to 12.6 W",fig3()))
-
-# ---- fig4
-def fig4():
-    b=T(40,52,"The fix: check → save evidence → restart",34,INK,"bold")
-    steps=[("1","Check","bash fseventsd-check.sh","Is fseventsd the one eating memory and CPU?"),
-           ("2","Save evidence","sudo bash fseventsd-restart.sh","The script saves evidence first, before touching anything."),
-           ("3","Restart","kill -TERM &lt;pid&gt;","Run by the script; launchd respawns the daemon at once.")]
-    y=84
-    for i,(n,t,c,d) in enumerate(steps):
-        top=y+i*128
-        b+=f'<rect x="40" y="{top}" width="1120" height="116" rx="12" fill="#f1f0ec"/>\n'
-        b+=f'<circle cx="92" cy="{top+58}" r="30" fill="{BLUE}"/>\n'
-        b+=T(92,top+68,n,30,"#ffffff","bold",anchor="middle")
-        b+=T(142,top+40,t,30,INK,"bold")
-        b+=f'<rect x="142" y="{top+54}" width="470" height="46" rx="8" fill="#1a1a19"/>\n'
-        b+=T(160,top+86,c,24,"#ffffff",mono=True)
-        # description right, two lines
-        words=d.split(" "); l1="";l2="";full=False
-        for w in words:
-            if not full and len(l1)+len(w)<=30: l1+=w+" "
-            else: full=True; l2+=w+" "
-        b+=T(640,top+66,l1.strip(),22,INK2)
-        b+=T(640,top+94,l2.strip(),22,INK2)
-    wy=84+3*128+4
-    b+=f'<rect x="40" y="{wy}" width="1120" height="96" rx="12" fill="{WARNBG}" stroke="{ORANGE}" stroke-width="3"/>\n'
-    b+=T(70,wy+40,"Warning",26,INK,"bold")
-    b+=T(190,wy+40,"launchctl kickstart is blocked by SIP;",26,INK)
-    b+=T(70,wy+76,"restarting wipes event history — save evidence first.",26,INK)
-    return b
-save("fig4-fix-card",wrap("Fix card: check, save evidence, restart fseventsd; kickstart is blocked by SIP and restarting wipes event history",fig4()))

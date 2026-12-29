@@ -100,14 +100,14 @@ main() {
     budget_note=" (default; not found in launchctl print)"
   fi
 
-  level=WARN
-  [ "$mem" -gt "$RUNAWAY_MEM_BYTES" ] && level=RUNAWAY
+  level=WARN when="Look again in an hour; if it stays or grows, restart it."
+  [ "$mem" -gt "$RUNAWAY_MEM_BYTES" ] && level=RUNAWAY when="Restart it."
   mem_h=$(human_bytes "$mem")
   budget_h=$(human_bytes "$budget")
   ratio=$(awk -v m="$mem" -v b="$budget" 'BEGIN { printf "%.0f", m / b }')
 
-  msg="fseventsd ${level}: uses ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}. Fix without reboot: sudo kill -TERM \$(pgrep -x fseventsd), then kill -9 if it survives 10 s - save evidence first, see https://github.com/talkstream/fseventsd-runaway"
-  ctx="The macOS system daemon fseventsd (file-event service) is using ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}; level ${level}. This slows file watchers and can cause swap and heat. Do not run sudo yourself. Suggest the user run in their own terminal: sudo kill -TERM \$(pgrep -x fseventsd), then sudo kill -9 if it survives 10 s (launchd restarts the daemon at once; the event history is wiped, so save /System/Volumes/Data/.fseventsd evidence first). Details: https://github.com/talkstream/fseventsd-runaway"
+  msg="fseventsd ${level}: uses ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}. ${when} No reboot needed: quit Docker Desktop if it is running, then sudo kill -TERM \$(pgrep -x fseventsd), give it a minute, then restart open Claude Code sessions. Why and how to prevent it: https://github.com/talkstream/fseventsd-runaway"
+  ctx="The macOS system daemon fseventsd (file-event service) is using ${mem_h}, ${ratio}x its ${budget_h} budget${budget_note}; level ${level}. ${when} This slows file watchers and can cause swap and heat. Do not run sudo yourself. Suggest the user quit Docker Desktop if it is running (it can crash after the restart, and its error window offers a factory reset that deletes containers and volumes), then run in their own terminal: sudo kill -TERM \$(pgrep -x fseventsd). launchd starts a new daemon; a bloated one can take half a minute to exit. Use kill -9 only if it is still there after a minute, because that erases the event history. Afterwards Claude Code sessions that were open stop noticing changed settings and hooks until they are restarted (claude --resume), and dev servers on Node or Bun stop noticing edits. Details: https://github.com/talkstream/fseventsd-runaway"
 
   printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$msg" "$ctx"
 }

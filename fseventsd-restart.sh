@@ -1,12 +1,13 @@
 #!/bin/bash
 # fseventsd-restart.sh - collect evidence, then restart fseventsd without a reboot. Needs sudo.
 # Usage: sudo ./fseventsd-restart.sh [--no-evidence]
-# Restarting wipes fseventsd's event history, so evidence is saved FIRST.
+# SIGTERM comes first and gets a minute: a clean exit kept the event history in our tests, SIGKILL erases it,
+# and a bloated daemon has needed 15-31 s to exit. Evidence is saved before either signal.
 # `launchctl kickstart` is not used: SIP refuses it for this service.
 set -u
 
 CMD_TIMEOUT=20      # seconds for every external call
-TERM_WAIT_SECS=10   # how long to wait for a respawn after SIGTERM
+TERM_WAIT_SECS=60   # how long to wait for a respawn after SIGTERM, before SIGKILL
 WAIT_SECS=30        # how long to wait after SIGKILL (launchd throttles respawns)
 FSEVENTS_DIR=/System/Volumes/Data/.fseventsd
 
@@ -113,7 +114,7 @@ collect_evidence() {
   run_to "$CMD_TIMEOUT" lsmp -p "$pid" >"$dir/lsmp.txt" 2>&1
   run_to "$CMD_TIMEOUT" launchctl print system/com.apple.fseventsd >"$dir/launchctl-print.txt" 2>&1
   run_to "$CMD_TIMEOUT" sysctl vm.swapusage >"$dir/swap.txt" 2>&1
-  # The history listing is what a restart destroys: without it, refuse.
+  # The history listing is what a SIGKILL destroys: without it, refuse.
   if ! evidence_ok "$dir"; then
     echo "the event-history listing was not saved in $dir" >&2
     return 1
@@ -161,7 +162,7 @@ main() {
   new=$(wait_new "$old" "$TERM_WAIT_SECS")
 
   if [ -z "$new" ]; then
-    echo "No new PID after ${TERM_WAIT_SECS}s."
+    echo "No new PID after ${TERM_WAIT_SECS}s. SIGKILL is next: it erases the event history."
     send_sig KILL "$old"
     new=$(wait_new "$old" "$WAIT_SECS")
   fi
@@ -173,6 +174,9 @@ main() {
 
   echo "After:"
   describe "$new"
+  echo
+  echo "Now restart open Claude Code sessions (claude --resume): they stop noticing changed settings and hooks."
+  echo "Dev servers on Node or Bun stop noticing edits, without an error: restart them too."
 }
 
 # Run main unless sourced for testing (selftest sets FSEVENTSD_RESTART_NO_MAIN=1).

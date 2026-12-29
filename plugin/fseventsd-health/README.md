@@ -2,7 +2,7 @@
 
 A Claude Code plugin that checks the macOS system daemon `fseventsd` when a session starts. If the daemon has grown far beyond its memory budget, it warns at every session start while that lasts, and prints the fix. It stays silent while the daemon is healthy.
 
-Background: on heavy agentic workloads `fseventsd` can grow to tens of GB and pin a CPU core. Apple's own budget for it is 30 MB (`launchctl print system/com.apple.fseventsd`, line `jetsam memory limit (active, soft)`), and a soft limit does not kill it. Research and numbers: https://github.com/talkstream/fseventsd-runaway
+Background: a bug in macOS lets `fseventsd` stop freeing memory and grow to gigabytes until it is restarted. Apple's own budget for it is 30 MB (`launchctl print system/com.apple.fseventsd`, line `jetsam memory limit (active, soft)`), and a soft limit does not kill it. Cause, fix and prevention: https://github.com/talkstream/fseventsd-runaway
 
 ## What it does
 
@@ -37,5 +37,7 @@ claude --plugin-dir ./plugin/fseventsd-health
 
 ```
 bash tests/selftest.sh
-SELFTEST_BREAK=1 bash tests/selftest.sh   # must fail
+SELFTEST_BREAK=1 bash tests/selftest.sh
 ```
+
+The second one must fail.
